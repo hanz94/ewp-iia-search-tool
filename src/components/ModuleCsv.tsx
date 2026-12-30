@@ -22,11 +22,12 @@ import { useModuleCsvContext } from '../contexts/ModuleCsvContext';
 import { useTranslation } from 'react-i18next';
 import { Trans } from 'react-i18next';
 import ModuleCsvDetailsBtn from './ModuleCsvDetailsBtn';
+import { REVERSE_PROXY_URL } from './ReverseProxyConfig';
 
 alasql.utils.isBrowserify = false;
 alasql.utils.global.XLSX = XLSX;
 
-const API_BASE_URL = `${import.meta.env.VITE_EWP_RP_PROTOCOL}://${import.meta.env.VITE_EWP_RP_DOMAIN}:${import.meta.env.VITE_EWP_RP_PORT}`;
+const API_BASE_URL = REVERSE_PROXY_URL;
 
 const requiredBulkColumns = [
   'partner_1_ec', 'partner_2_ec', 'partner_1_hei_name', 'partner_2_hei_name',

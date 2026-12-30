@@ -13,7 +13,7 @@ import ReactCountryFlag from "react-country-flag"
 import FilterAltIcon from '@mui/icons-material/FilterAlt'
 import BrowserUpdatedIcon from '@mui/icons-material/BrowserUpdated';
 import ModalFilterSelector from './ModalFilterSelector';
-import { REVERSE_PROXY_URL } from './ReverseProxyConfig';
+import { REVERSE_PROXY_URL, THIS_APP_URL } from './ReverseProxyConfig';
 import PWAInstallConfirmation from './PWAInstallConfirmation';
 
 import ModalWindow from './ModalWindow';
@@ -73,7 +73,7 @@ function SqlApp() {
           <Box sx={{ width: 225, height: '100%' }}>
             {/* LOGO */}
             <img
-              src={"https://iias.kul.international/icons/kul-logo-black.jpg"}
+              src={`${THIS_APP_URL}/icons/kul-logo-black.jpg`}
               style={{ position: 'relative', top: '0px', left: '0px', width: 105, height: 32, cursor: 'pointer' }}
               onClick={() => window.location.reload()}
             />
