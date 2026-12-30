@@ -4,7 +4,6 @@ import { Box, TextField, Typography } from '@mui/material';
 import * as alasql from 'alasql';
 import * as XLSX from 'xlsx-js-style';
 import { useThemeContext } from '../contexts/ThemeContext';
-//import { useModalContext } from '../contexts/ModalContext';
 import { heiConfig } from '../contexts/heiConfig';
 import Autocomplete from '@mui/material/Autocomplete';
 import Table from '@mui/material/Table';
@@ -26,8 +25,6 @@ import { REVERSE_PROXY_URL } from './ReverseProxyConfig';
 
 alasql.utils.isBrowserify = false;
 alasql.utils.global.XLSX = XLSX;
-
-const API_BASE_URL = REVERSE_PROXY_URL;
 
 const requiredBulkColumns = [
   'partner_1_ec', 'partner_2_ec', 'partner_1_hei_name', 'partner_2_hei_name',
@@ -64,7 +61,6 @@ function ModuleCsv() {
 
   const { t } = useTranslation();
   const { dataGridTableHeight, trimRows, rowWithColumnNames } = useThemeContext();
-  // const { modalOpen } = useModalContext();
 
   const { data, setData, originalData, setOriginalData, slicedData, setSlicedData, alasqlQuery, setAlasqlQuery, alasqlQueryBefore, setAlasqlQueryBefore, alasqlQuerySource, setAlasqlQuerySource, alasqlQueryAfter, setAlasqlQueryAfter, inputFileValue, setInputFileValue, currentWorkbook, setCurrentWorkbook, availableWorkSheets, setAvailableWorkSheets, currentWorksheet, setCurrentWorksheet, availableColumns, setAvailableColumns, currentGroupByColumn, setCurrentGroupByColumn, useGroupBy, setUseGroupBy, erasmusCodes, setErasmusCodes, institutionNames, setInstitutionNames, selectedErasmusCode, setSelectedErasmusCode, selectedInstitutionName, setSelectedInstitutionName, dataFiltered, setDataFiltered, lastUpdate, alasqlRemoveDataAfterFirstEmptyRow, handleDownloadXLSX, filters } = useModuleCsvContext();
 
@@ -212,7 +208,7 @@ function ModuleCsv() {
       }
 
       const path = stem ? `/bulk/fetch/${stem}` : '/iia/bulk/json';
-      const response = await fetch(API_BASE_URL + path, { signal });
+      const response = await fetch(REVERSE_PROXY_URL + path, { signal });
       if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
       const payload = await response.json();
       signal.throwIfAborted();
@@ -237,6 +233,15 @@ function ModuleCsv() {
 
   // Clearing a historical request must never trigger a reload of the global bulk.
   useEffect(() => {
+    // The provider retains the last file across module switches, but its URL was revoked.
+    // Keep that dataset queryable even if refreshing the global bulk fails.
+    if (inputFileValue && alasqlQuerySource) {
+      activeUrl.current = URL.createObjectURL(inputFileValue);
+      const source = alasqlQuerySource.replace(/blob:[^"]+/, activeUrl.current);
+      preparedQuery.current = alasqlQueryBefore + ' ' + source + ' ' + alasqlQueryAfter;
+      setAlasqlQuerySource(source);
+    }
+
     const controller = new AbortController();
     initialLoad.current = controller;
     loadBulk(controller.signal);

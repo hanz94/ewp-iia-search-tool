@@ -237,10 +237,8 @@ const ModuleCsvContextProvider = ({ children }: { children: React.ReactNode }) =
 
     //reset all filters with higher ordinal counter than filter with this index (without touching this filter)
     const resetOrdinalFilters = (index) => {
+        const targetCounter = filters[index].ordinalCounter;
         setFilters((prev) => {
-            // get the reference ordinalCounter for the clicked filter
-            const targetCounter = prev[index].ordinalCounter;
-
             // return a new array with all filters reset
             return prev.map((f) =>
                 f.ordinalCounter > targetCounter
@@ -251,7 +249,7 @@ const ModuleCsvContextProvider = ({ children }: { children: React.ReactNode }) =
         // Clear subsequent originalData stages
         setOriginalData((prev) => {
             const updated = { ...prev };
-            for (let i = index + 1; i <= 4; i++) {
+            for (let i = targetCounter + 1; i <= filters.length; i++) {
                 updated[`f${i}`] = [];
             }
             return updated;
