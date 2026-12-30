@@ -9,12 +9,11 @@ import * as XLSX from 'xlsx';
 import { useThemeContext } from '../contexts/ThemeContext';
 import { useModalContext } from '../contexts/ModalContext';
 import { usePWAContext } from '../contexts/PWAContext';
-import kulLogoBlack from '../assets/kul_logo-black.jpg';
-import LinkIcon from '@mui/icons-material/Link';
 import ReactCountryFlag from "react-country-flag"
 import FilterAltIcon from '@mui/icons-material/FilterAlt'
 import BrowserUpdatedIcon from '@mui/icons-material/BrowserUpdated';
 import ModalFilterSelector from './ModalFilterSelector';
+import { REVERSE_PROXY_URL } from './ReverseProxyConfig';
 import PWAInstallConfirmation from './PWAInstallConfirmation';
 
 import ModalWindow from './ModalWindow';
@@ -35,6 +34,22 @@ function SqlApp() {
   const [currentModule, setCurrentModule] = useState('CSV');
 
   const localisationMenuItemHeight = 32;
+
+  const openFilterSelector = () => {
+    // Share one request across all mounts of this modal opening.
+    const bulkList = fetch(`${REVERSE_PROXY_URL}/bulk/list`, { cache: 'no-store' })
+      .then(async response => {
+        if (!response.ok) return null;
+        const { bulks } = await response.json();
+        return Array.isArray(bulks) ? bulks : null;
+      })
+      .catch(() => null);
+
+    modalOpen({
+      title: t('SQL_FILTER_BY'),
+      content: <ModalFilterSelector bulkList={bulkList} isCsv={currentModule === 'CSV'} />
+    });
+  };
 
   //PWA logic
   useEffect(() => {
@@ -58,7 +73,7 @@ function SqlApp() {
           <Box sx={{ width: 225, height: '100%' }}>
             {/* LOGO */}
             <img
-              src={kulLogoBlack}
+              src={"https://iias.kul.international/icons/kul-logo-black.jpg"}
               style={{ position: 'relative', top: '0px', left: '0px', width: 105, height: 32, cursor: 'pointer' }}
               onClick={() => window.location.reload()}
             />
@@ -94,7 +109,7 @@ function SqlApp() {
               </Typography>
             </Box>
           }>
-            <Button startIcon={<FilterAltIcon />} disableRipple sx={{ mt: 0.3, color: mode === 'light' ? 'black' : 'white', border: '1px solid', borderColor: 'transparent', '&:hover': { borderColor: mode === 'light' ? 'black' : 'white', backgroundColor: 'transparent' } }} onClick={() => { modalOpen({ title: t('SQL_FILTER_BY'), content: <ModalFilterSelector /> }) }}>
+            <Button startIcon={<FilterAltIcon />} disableRipple sx={{ mt: 0.3, color: mode === 'light' ? 'black' : 'white', border: '1px solid', borderColor: 'transparent', '&:hover': { borderColor: mode === 'light' ? 'black' : 'white', backgroundColor: 'transparent' } }} onClick={openFilterSelector}>
               <Typography variant="body2" sx={{ fontSize: 13, ml: 0.3, mt: 0.4 }}>
                 {t('SQL_FILTER')}
               </Typography>

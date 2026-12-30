@@ -1,5 +1,6 @@
 import { Autocomplete, Box, Button, TextField, Typography } from "@mui/material";
 import FilterAltOffIcon from '@mui/icons-material/FilterAltOff';
+import AccessTimeIcon from '@mui/icons-material/AccessTime';
 import Filter1Icon from '@mui/icons-material/Filter1';
 import Filter2Icon from '@mui/icons-material/Filter2';
 import Filter3Icon from '@mui/icons-material/Filter3';
@@ -8,15 +9,66 @@ import Filter5Icon from '@mui/icons-material/Filter5';
 import { useTranslation } from 'react-i18next';
 import { useThemeContext } from "../contexts/ThemeContext";
 import { useModuleCsvContext } from "../contexts/ModuleCsvContext";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
-function ModalFilterSelector() {
+interface ModalFilterSelectorProps {
+    bulkList: Promise<unknown[] | null>;
+    isCsv: boolean;
+}
+
+interface BulkOption {
+    stem: string;
+    timestamp: string;
+}
+
+const getBulkOptions = (bulks: unknown[]) => {
+    const options: BulkOption[] = [];
+    for (const stem of new Set(bulks)) {
+        if (typeof stem !== 'string') continue;
+        const parts = stem.match(/^(\d{2})-(\d{2})-(\d{4})_(\d{2})-(\d{2})-(\d{2})$/);
+        if (!parts) continue;
+
+        const [, day, month, year, hour, minute, second] = parts;
+        // Reject impossible dates without converting the displayed time to local time.
+        const iso = `${year}-${month}-${day}T${hour}:${minute}:${second}.000Z`;
+        const date = new Date(iso);
+        if (Number.isNaN(date.getTime()) || date.toISOString() !== iso) continue;
+        options.push({ stem, timestamp: `${day}-${month}-${year} ${hour}:${minute}:${second}` });
+    }
+    return options;
+};
+
+function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
 
     const { t } = useTranslation();
     const { mode } = useThemeContext();
     // filters {active: BOOLEAN, value: STRING, ordinalCounter: int}
     // handleFilterChange {index: NUMBER, newValue: STRING, newOrdinalCounter: int}
     const { data, erasmusCodes, filters, handleFilterChange, handleFilterOptionsChange, resetAllFilters, resetOrdinalFilters, iscedFCodes, setAlasqlQueryAfter, originalData } = useModuleCsvContext();
+    const { lastUpdate, pendingBulk, setPendingBulk, isBulkLoading, bulkError } = useModuleCsvContext();
+
+    // undefined while loading, null on failure, otherwise in server order.
+    const [bulks, setBulks] = useState<BulkOption[] | null>();
+    useEffect(() => {
+        let closed = false;
+        bulkList.then(list => {
+            if (!closed) setBulks(list ? getBulkOptions(list) : null);
+        });
+        return () => { closed = true; };
+    }, [bulkList]);
+
+    const loadedBulk = bulks?.find(option => option.timestamp === lastUpdate);
+    const fallback = !loadedBulk && lastUpdate ? { stem: '', timestamp: lastUpdate } : null;
+    const bulkLoading = isBulkLoading || pendingBulk !== null;
+    const bulkDisabled = !isCsv || bulkLoading || !bulks?.length;
+    const bulkMessage = () => {
+        if (!isCsv) return 'Dostępne tylko w trybie CSV';
+        if (bulkLoading) return 'Wczytywanie danych…';
+        if (bulks === undefined) return 'Pobieranie listy…';
+        if (bulks === null) return 'Nie udało się pobrać listy. Otwórz filtry ponownie.';
+        if (!bulks.length) return 'Brak dostępnych wersji';
+        if (bulkError) return 'Nie udało się wczytać danych. Spróbuj ponownie.';
+    };
 
     // SX for Filters and Autocomplete
     const filterBoxSx = { my: 1.9, display: 'flex', alignItems: 'center', gap: 1.9 };
@@ -467,6 +519,30 @@ function ModalFilterSelector() {
                             newActiveFiltersCount = filters[4].ordinalCounter;
                         }
                         handleFilterChange(4, value, newActiveFiltersCount);
+                    }}
+                />
+            </Box>
+
+            {/* CSV archive selection is independent of the ordinal filters. */}
+            <Box sx={filterBoxSx}>
+                <AccessTimeIcon />
+                <Autocomplete
+                    disablePortal
+                    disableClearable={Boolean(lastUpdate)}
+                    disabled={bulkDisabled}
+                    value={loadedBulk ?? fallback}
+                    options={fallback ? [...(bulks ?? []), fallback] : bulks ?? []}
+                    getOptionLabel={option => option.timestamp + (option.stem === bulks?.[0]?.stem ? ' (Najnowszy)' : '')}
+                    getOptionDisabled={option => !option.stem}
+                    isOptionEqualToValue={(option, value) => option.timestamp === value.timestamp}
+                    sx={autocompleteSx}
+                    renderInput={params => (
+                        <TextField {...params} label="Stan na" helperText={bulkMessage()}
+                            error={isCsv && !bulkLoading && (bulks === null || Boolean(bulkError))} />
+                    )}
+                    onChange={(_, option) => {
+                        if (bulkDisabled || !option?.stem || option.timestamp === lastUpdate) return;
+                        setPendingBulk(option.stem);
                     }}
                 />
             </Box>
