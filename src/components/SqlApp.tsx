@@ -18,8 +18,6 @@ import ModalFilterSelector from './ModalFilterSelector';
 import PWAInstallConfirmation from './PWAInstallConfirmation';
 
 import ModalWindow from './ModalWindow';
-import newModalContent from '../utils/newModalContent';
-
 import ModuleCsv from './ModuleCsv';
 import ModuleEwp from './ModuleEwp';
 import { useTranslation } from 'react-i18next';
@@ -30,7 +28,7 @@ alasql.utils.global.XLSX = XLSX;
 function SqlApp() {
 
   const { t } = useTranslation();
-  const { currentAppLanguage, setCurrentAppLanguage, changeAppLanguage, mode, setMode } = useThemeContext();
+  const { currentAppLanguage, changeAppLanguage, mode, setMode } = useThemeContext();
   const { modalOpen } = useModalContext();
   const { showInstallPWAButton, handleInstallPWA, isInIframe } = usePWAContext();
 
@@ -140,15 +138,12 @@ function SqlApp() {
         <Box sx={{ position: 'relative' }}>
           <Box sx={{ display: 'flex', justifyContent: 'center', mt: 1.2, fontSize: 12 }}>
             <Typography variant="div" sx={{ fontSize: 10, textAlign: 'center', mt: 1.2, mb: 0.5 }}>
-              <Link href="https://www.kul.pl/uczelnie-partnerskie-kul,art_90613.html" target="_blank" rel="noopener noreferrer" sx={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none', color: 'inherit', fontSize: 12, '&:hover': { color: 'primary.light', textDecoration: 'underline' }, cursor: 'pointer' }}>
-                <LinkIcon sx={{ mr: 0.7, fontSize: 16 }} />
-                {t('SQL_REDIRECT_TO_BILATERAL')}
-              </Link>
+              v2.0.1
             </Typography>
           </Box>
           <Box>
             <Typography variant="div" sx={{ fontSize: 10, textAlign: 'center', my: 1 }}>
-              {t('SQL_IRO')} &copy; 2026 <Link href="https://github.com/hanz94" rel="noopener noreferrer" target="_blank" sx={{ textDecoration: 'none', color: 'inherit', '&:hover': { textDecoration: 'underline', color: 'inherit' }, cursor: 'pointer' }}>Bartłomiej Pawłowski</Link>
+              {t('SQL_IRO')} &copy; {new Date().getFullYear()} <Link href="https://github.com/hanz94" rel="noopener noreferrer" target="_blank" sx={{ textDecoration: 'none', color: 'inherit', '&:hover': { textDecoration: 'underline', color: 'inherit' }, cursor: 'pointer' }}>Bartłomiej Pawłowski</Link>
             </Typography>
           </Box>
           {/* PWA Button */}
