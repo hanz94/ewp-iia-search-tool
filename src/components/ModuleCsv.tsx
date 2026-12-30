@@ -1,12 +1,11 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import '../App.css';
 import { Box, TextField, Typography } from '@mui/material';
 import * as alasql from 'alasql';
 import * as XLSX from 'xlsx-js-style';
 import { useThemeContext } from '../contexts/ThemeContext';
-import { useModalContext } from '../contexts/ModalContext';
+//import { useModalContext } from '../contexts/ModalContext';
 import { heiConfig } from '../contexts/heiConfig';
-
 import Autocomplete from '@mui/material/Autocomplete';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -27,61 +26,91 @@ import ModuleCsvDetailsBtn from './ModuleCsvDetailsBtn';
 alasql.utils.isBrowserify = false;
 alasql.utils.global.XLSX = XLSX;
 
+const API_BASE_URL = `${import.meta.env.VITE_EWP_RP_PROTOCOL}://${import.meta.env.VITE_EWP_RP_DOMAIN}:${import.meta.env.VITE_EWP_RP_PORT}`;
+
+const createBulkFile = (base64: string) => {
+  if (typeof base64 !== 'string' || !base64.trim()) throw new Error('Missing bulk CSV');
+
+  const binaryString = atob(base64);
+  const bytes = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+
+  const csvText = new TextDecoder('utf-8').decode(bytes);
+  const cleanedCsv = csvText.replace(/^sep=.*\r?\n/, '');
+  if (!cleanedCsv.trim()) throw new Error('Empty bulk CSV');
+  return new File([cleanedCsv], 'iias.csv', { type: 'text/csv' });
+};
+
+const readFile = (file: File) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result as string);
+  reader.onerror = () => reject(reader.error || new Error('File read failed'));
+  reader.onabort = () => reject(new Error('File read aborted'));
+  reader.readAsBinaryString(file);
+});
+
 function ModuleCsv() {
 
   const { t } = useTranslation();
   const { dataGridTableHeight, trimRows, rowWithColumnNames } = useThemeContext();
-  const { modalOpen } = useModalContext();
+  // const { modalOpen } = useModalContext();
 
   const { data, setData, originalData, setOriginalData, slicedData, setSlicedData, alasqlQuery, setAlasqlQuery, alasqlQueryBefore, setAlasqlQueryBefore, alasqlQuerySource, setAlasqlQuerySource, alasqlQueryAfter, setAlasqlQueryAfter, inputFileValue, setInputFileValue, currentWorkbook, setCurrentWorkbook, availableWorkSheets, setAvailableWorkSheets, currentWorksheet, setCurrentWorksheet, availableColumns, setAvailableColumns, currentGroupByColumn, setCurrentGroupByColumn, useGroupBy, setUseGroupBy, erasmusCodes, setErasmusCodes, institutionNames, setInstitutionNames, selectedErasmusCode, setSelectedErasmusCode, selectedInstitutionName, setSelectedInstitutionName, dataFiltered, setDataFiltered, lastUpdate, setLastUpdate, alasqlRemoveDataAfterFirstEmptyRow, handleDownloadXLSX, filters } = useModuleCsvContext();
 
-  //execute AlaSQL query
-  useEffect(() => {
-    if (inputFileValue && alasqlQuery && useGroupBy && trimRows === 'true') {
-      alasql.promise('SELECT * ' + alasqlQuerySource)
-        .then((result) => {
-          let tmpData = result;
-          tmpData = alasqlRemoveDataAfterFirstEmptyRow(tmpData);
+  const preparedQuery = useRef('');
 
-          alasql.promise(alasqlQueryBefore + ' FROM ? ' + alasqlQueryAfter, [tmpData])
-            .then((result) => {
-              setData(() => result);
-              setOriginalData(() => result);
-              setSlicedData(() => result);
-            })
-            .catch((error) => {
-              console.error('Error fetching data:', error);
-              setData([]);
-            });
-        })
-        .catch((error) => {
-          console.error('Error fetching data:', error);
-          setData([]);
-        });
+  const trimGroupedRows = useGroupBy && Object.is(trimRows, 'true');
+
+  const queryRows = async (before: string, source: string, after: string): Promise<any[]> => {
+    if (trimGroupedRows) {
+      const rows = await alasql.promise('SELECT * ' + source);
+      return alasql.promise(before + ' FROM ? ' + after, [alasqlRemoveDataAfterFirstEmptyRow(rows)]);
     }
-    else if (inputFileValue && alasqlQuery) {
-      alasql.promise(alasqlQuery)
-        .then((result) => {
-          setData(result);
-          setSlicedData(() => {
-            const firstEmptyRowIndex = result.findIndex(obj => Object.keys(obj).length === 0);
-            return result.slice(0, firstEmptyRowIndex);
-          });
-          //keep snapshots for each stage of filtering (base, f1, f2, f3, f4)
-          setOriginalData(prev => {
-            const activeCount = filters.filter(f => f.active).length;
-            return {
-              ...prev,
-              base: prev?.base?.length ? prev.base : result,
-              [`f${activeCount}`]: result,
-            };
-          });
-        })
-        .catch((error) => {
-          console.error('Error fetching data:', error);
-          setData([]);
-        });
+    return alasql.promise(before + ' ' + source + ' ' + after);
+  };
+
+  const applyRows = (result: any[]) => {
+    setData(result);
+    if (trimGroupedRows) {
+      setOriginalData(result);
+      setSlicedData(result);
+      return;
     }
+
+    const firstEmptyRowIndex = result.findIndex(obj => Object.keys(obj).length === 0);
+    setSlicedData(firstEmptyRowIndex === -1 ? result : result.slice(0, firstEmptyRowIndex));
+    // Keep the existing filtering stages.
+    setOriginalData(prev => {
+      const activeCount = filters.filter(f => f.active).length;
+      return {
+        ...prev,
+        base: prev?.base?.length ? prev.base : result,
+        [`f${activeCount}`]: result,
+      };
+    });
+  };
+
+  // The initial query already completed in handleFileChange.
+  useEffect(() => {
+    if (!inputFileValue || !alasqlQuery) return;
+    if (preparedQuery.current === alasqlQuery) {
+      preparedQuery.current = '';
+      return;
+    }
+
+    let cancelled = false;
+    queryRows(alasqlQueryBefore, alasqlQuerySource, alasqlQueryAfter)
+      .then(result => {
+        if (!cancelled) applyRows(result);
+      })
+      .catch(error => {
+        if (cancelled) return;
+        console.error('Error fetching data:', error);
+        setData([]);
+      });
+    return () => { cancelled = true; };
   }, [alasqlQuery, useGroupBy, trimRows]);
 
   //merge AlaSQL query
@@ -147,26 +176,28 @@ function ModuleCsv() {
 
   // }, [originalData, slicedData, trimRows]);
 
-  //fetch file on load
+  // Load the active bulk on mount.
   useEffect(() => {
-    fetch('./iias.csv')
-      .then((response) => response.text())
-      .then((csvText) => {
-        // Remove first line if it declares separator (sep=;)
-        const cleanedCsv = csvText.replace(/^sep=.*\r?\n/, "");
+    const controller = new AbortController();
+    const { signal } = controller;
 
-        const file = new File([cleanedCsv], 'iias.csv', { type: 'text/csv' });
-        handleFileChange(file);
+    fetch(`${API_BASE_URL}/iia/bulk/json`, { signal })
+      .then(response => {
+        if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
+        return response.json();
       })
-      .catch((error) => console.error("Error loading file:", error));
+      .then(async ({ BULK_CSV, BULK_CSV_LAST_UPDATE }) => {
+        if (typeof BULK_CSV_LAST_UPDATE !== 'string' || !BULK_CSV_LAST_UPDATE.trim()) {
+          throw new Error('Missing bulk timestamp');
+        }
+        await handleFileChange(createBulkFile(BULK_CSV), signal);
+        if (!signal.aborted) setLastUpdate(BULK_CSV_LAST_UPDATE);
+      })
+      .catch(error => {
+        if (!signal.aborted) console.error("Error loading bulk data:", error);
+      });
 
-    //fetch last update
-    fetch('./lastupdate.txt')
-      .then((response) => response.text())
-      .then((text) => {
-        setLastUpdate(text);
-      })
-      .catch((error) => console.error("Error loading last update:", error));
+    return () => controller.abort();
   }, []);
 
   //watch for data to update erasmuscodes and institutionnames
@@ -203,42 +234,44 @@ function ModuleCsv() {
     }
   }, [selectedErasmusCode, selectedInstitutionName]);
 
-  const handleFileChange = (newInputValue) => {
-    const file = newInputValue;
-    const fileName = file.name;
-    const fileExtension = fileName.split('.').pop()?.toLowerCase();
+  const handleFileChange = async (file: File, signal: AbortSignal) => {
+    const fileExtension = file.name.split('.').pop()?.toLowerCase();
+    if (fileExtension !== 'csv' && fileExtension !== 'xls' && fileExtension !== 'xlsx') {
+      throw new Error('Invalid file type! Please upload a CSV, XLS, or XLSX file.');
+    }
 
-    if (fileExtension === 'csv' || fileExtension === 'xls' || fileExtension === 'xlsx') {
-      const reader = new FileReader();
+    const binary = await readFile(file);
+    signal.throwIfAborted();
+    const workbook = XLSX.read(binary, { type: 'binary' });
+    const defaultSheetName = workbook.SheetNames[workbook.SheetNames.length - 1];
+    const range = workbook.Sheets[defaultSheetName]?.['!ref'];
+    if (!range) throw new Error('Missing worksheet or empty range');
+    const defaultWorksheetRange = range.replace('A1', `A${rowWithColumnNames}`);
 
-      reader.onload = (e) => {
-        let data = e.target.result; // Binary string or array buffer
-        let workbook = XLSX.read(data, { type: 'binary' });
+    const tmppath = URL.createObjectURL(file);
+    const before = `SELECT ROWNUM() AS id, CASE WHEN [partner_1_ec] = "${heiConfig.thisHeiEC}" THEN [partner_2_ec] ELSE [partner_1_ec] END AS CSVTH_ERASMUS_CODE, CASE WHEN [partner_1_hei_name] = "${heiConfig.thisHeiNameCsv}" THEN [partner_2_hei_name] ELSE [partner_1_hei_name] END AS CSVTH_INSTITUTION_NAME, CASE WHEN [coop_cond_type] = "staff_teachers" AND [coop_cond_sending_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_OUTGOING_STA" WHEN [coop_cond_type] = "staff_teachers" AND [coop_cond_sending_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_INCOMING_STA" WHEN [coop_cond_type] = "staff_training" AND [coop_cond_sending_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_OUTGOING_STT" WHEN [coop_cond_type] = "staff_training" AND [coop_cond_sending_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_INCOMING_STT" WHEN [coop_cond_type] = "student_studies" AND [coop_cond_sending_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_OUTGOING_SMS" WHEN [coop_cond_type] = "student_studies" AND [coop_cond_sending_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_INCOMING_SMS" WHEN [coop_cond_type] = "student_traineeship" AND [coop_cond_sending_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_OUTGOING_SMT" WHEN [coop_cond_type] = "student_traineeship" AND [coop_cond_sending_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_INCOMING_SMT" END AS CSVTH_MOBILITY_TYPE, CASE WHEN [coop_cond_eqf] IS NOT NULL AND [coop_cond_eqf] != "" THEN CAST([coop_cond_eqf] AS STRING) WHEN ([coop_cond_eqf] IS NULL OR [coop_cond_eqf] = "") AND [coop_cond_type] LIKE "staff%" THEN "CSVTD_NOT_APPLICABLE" ELSE "CSVTD_NULL" END AS CSVTH_EQF, CASE WHEN [coop_cond_blended_mobility] = "YES" THEN "CSVTD_YES" WHEN [coop_cond_blended_mobility] = "NO" THEN "CSVTD_NO" ELSE "CSVTD_NOT_APPLICABLE" END AS CSVTH_BLENDED, [coop_cond_total_people] AS CSVTH_NUMBER_OF_MOBILITIES, CASE WHEN [iia_status] = "approved-by-all" THEN "CSVTD_APPROVED_BY_ALL" WHEN [iia_status] = "approved" AND [partner_1_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_WAITING_FOR_THEIR_SIGNATURE" WHEN [iia_status] = "approved" AND [partner_1_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_WAITING_FOR_OUR_SIGNATURE" WHEN [iia_status] = "submitted" AND [partner_1_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_BEING_VERIFIED_BY_THEM" WHEN [iia_status] = "submitted" AND [partner_1_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_BEING_VERIFIED_BY_US" WHEN [iia_status] = "draft" THEN "CSVTD_DRAFT" END AS CSVTH_STATUS, CASE WHEN [coop_cond_subject_area] IS NULL OR [coop_cond_subject_area] = "" THEN "CSVTD_NULL" WHEN [coop_cond_subject_area] LIKE "%,%" OR [coop_cond_subject_area] LIKE "0%" THEN [coop_cond_subject_area] WHEN CAST([coop_cond_subject_area] AS INT) IN (1000, 1010, 1011, 1012, 1013, 1014, 1015, 1019, 1020, 1021, 1022, 1029, 1030, 1031, 1032, 1039, 1040, 1041, 1049, 1088) THEN [coop_cond_subject_area] ELSE "0" + [coop_cond_subject_area] END AS CSVTH_SUBJECT_AREA, CASE WHEN [coop_cond_subject_area_clarification] IS NULL OR [coop_cond_subject_area_clarification] = "" THEN "CSVTD_NULL" ELSE [coop_cond_subject_area_clarification] END AS CSVTH_SUBJECT_AREA_DESCRIPTION, CASE WHEN [coop_cond_language] IS NULL OR [coop_cond_language] = "" THEN "CSVTD_NULL" ELSE [coop_cond_language] END AS CSVTH_LANGUAGE_REQUIREMENTS, [coop_cond_academic_year_start] AS CSVTH_FROM, [coop_cond_academic_year_end] AS CSVTH_TO, CASE WHEN [partner_1_hei_id] = "${heiConfig.thisHeiDomain}" THEN [partner_2_hei_id] ELSE [partner_1_hei_id] END AS CSVTH_PARTNER_WWW
+`;
+    const source = `FROM ${fileExtension}("${tmppath}", {separator: ";", sheetid: "${defaultSheetName}", autoExt: false, range: "${defaultWorksheetRange}"})`;
+    const after = 'ORDER BY CSVTH_ERASMUS_CODE';
 
-        setCurrentWorkbook(() => workbook);
-        setAvailableWorkSheets(() => workbook.SheetNames);
+    try {
+      const result = await queryRows(before, source, after);
+      signal.throwIfAborted();
+      updateAvailableColumns(workbook, defaultSheetName, defaultWorksheetRange);
+      setCurrentWorkbook(() => workbook);
+      setAvailableWorkSheets(workbook.SheetNames);
+      setCurrentWorksheet(defaultSheetName);
+      setInputFileValue(() => file);
 
-        const defaultSheetName = workbook.SheetNames[workbook.SheetNames.length - 1];
-        setCurrentWorksheet(() => defaultSheetName);
-
-        let defaultWorksheetRange = workbook.Sheets[defaultSheetName]["!ref"];
-        defaultWorksheetRange = defaultWorksheetRange.replace('A1', `A${rowWithColumnNames}`);
-
-        updateAvailableColumns(workbook, defaultSheetName, defaultWorksheetRange);
-
-        let tmppath = URL.createObjectURL(file);
-
-        setInputFileValue(() => file);
-        setAlasqlQueryBefore(`SELECT ROWNUM() AS id, CASE WHEN [partner_1_ec] = "${heiConfig.thisHeiEC}" THEN [partner_2_ec] ELSE [partner_1_ec] END AS CSVTH_ERASMUS_CODE, CASE WHEN [partner_1_hei_name] = "${heiConfig.thisHeiNameCsv}" THEN [partner_2_hei_name] ELSE [partner_1_hei_name] END AS CSVTH_INSTITUTION_NAME, CASE WHEN [coop_cond_type] = "staff_teachers" AND [coop_cond_sending_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_OUTGOING_STA" WHEN [coop_cond_type] = "staff_teachers" AND [coop_cond_sending_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_INCOMING_STA" WHEN [coop_cond_type] = "staff_training" AND [coop_cond_sending_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_OUTGOING_STT" WHEN [coop_cond_type] = "staff_training" AND [coop_cond_sending_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_INCOMING_STT" WHEN [coop_cond_type] = "student_studies" AND [coop_cond_sending_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_OUTGOING_SMS" WHEN [coop_cond_type] = "student_studies" AND [coop_cond_sending_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_INCOMING_SMS" WHEN [coop_cond_type] = "student_traineeship" AND [coop_cond_sending_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_OUTGOING_SMT" WHEN [coop_cond_type] = "student_traineeship" AND [coop_cond_sending_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_INCOMING_SMT" END AS CSVTH_MOBILITY_TYPE, CASE WHEN [coop_cond_eqf] IS NOT NULL AND [coop_cond_eqf] != "" THEN CAST([coop_cond_eqf] AS STRING) WHEN ([coop_cond_eqf] IS NULL OR [coop_cond_eqf] = "") AND [coop_cond_type] LIKE "staff%" THEN "CSVTD_NOT_APPLICABLE" ELSE "CSVTD_NULL" END AS CSVTH_EQF, CASE WHEN [coop_cond_blended_mobility] = "YES" THEN "CSVTD_YES" WHEN [coop_cond_blended_mobility] = "NO" THEN "CSVTD_NO" ELSE "CSVTD_NOT_APPLICABLE" END AS CSVTH_BLENDED, [coop_cond_total_people] AS CSVTH_NUMBER_OF_MOBILITIES, CASE WHEN [iia_status] = "approved-by-all" THEN "CSVTD_APPROVED_BY_ALL" WHEN [iia_status] = "approved" AND [partner_1_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_WAITING_FOR_THEIR_SIGNATURE" WHEN [iia_status] = "approved" AND [partner_1_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_WAITING_FOR_OUR_SIGNATURE" WHEN [iia_status] = "submitted" AND [partner_1_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_BEING_VERIFIED_BY_THEM" WHEN [iia_status] = "submitted" AND [partner_1_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_BEING_VERIFIED_BY_US" WHEN [iia_status] = "draft" THEN "CSVTD_DRAFT" END AS CSVTH_STATUS, CASE WHEN [coop_cond_subject_area] IS NULL OR [coop_cond_subject_area] = "" THEN "CSVTD_NULL" WHEN [coop_cond_subject_area] LIKE "%,%" OR [coop_cond_subject_area] LIKE "0%" THEN [coop_cond_subject_area] WHEN CAST([coop_cond_subject_area] AS INT) IN (1000, 1010, 1011, 1012, 1013, 1014, 1015, 1019, 1020, 1021, 1022, 1029, 1030, 1031, 1032, 1039, 1040, 1041, 1049, 1088) THEN [coop_cond_subject_area] ELSE "0" + [coop_cond_subject_area] END AS CSVTH_SUBJECT_AREA, CASE WHEN [coop_cond_subject_area_clarification] IS NULL OR [coop_cond_subject_area_clarification] = "" THEN "CSVTD_NULL" ELSE [coop_cond_subject_area_clarification] END AS CSVTH_SUBJECT_AREA_DESCRIPTION, CASE WHEN [coop_cond_language] IS NULL OR [coop_cond_language] = "" THEN "CSVTD_NULL" ELSE [coop_cond_language] END AS CSVTH_LANGUAGE_REQUIREMENTS, [coop_cond_academic_year_start] AS CSVTH_FROM, [coop_cond_academic_year_end] AS CSVTH_TO, CASE WHEN [partner_1_hei_id] = "${heiConfig.thisHeiDomain}" THEN [partner_2_hei_id] ELSE [partner_1_hei_id] END AS CSVTH_PARTNER_WWW
-`);
-        setAlasqlQuerySource(`FROM ${fileExtension}("${tmppath}", {separator: ";", sheetid: "${defaultSheetName}", autoExt: false, range: "${defaultWorksheetRange}"})`);
-        setAlasqlQueryAfter('ORDER BY CSVTH_ERASMUS_CODE');
-      };
-
-      reader.readAsBinaryString(file);
-    } else {
-      setInputFileValue('');
-      alert('Invalid file type! Please upload a CSV, XLS, or XLSX file.');
+      preparedQuery.current = before + ' ' + source + ' ' + after;
+      setAlasqlQueryBefore(before);
+      setAlasqlQuerySource(source);
+      setAlasqlQueryAfter(after);
+      setAlasqlQuery(preparedQuery.current);
+      applyRows(result);
+    } catch (error) {
+      URL.revokeObjectURL(tmppath);
+      throw error;
     }
   };
 
