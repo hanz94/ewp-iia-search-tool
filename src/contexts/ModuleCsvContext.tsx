@@ -2,11 +2,20 @@ import { TFunction } from 'i18next';
 import { createContext, useContext, useState } from 'react';
 import * as XLSX from 'xlsx-js-style';
 
+type FilterStages = { base: any[]; [stage: string]: any[] };
+
 interface ModuleCsvContextType {
+    pendingBulk: string | null;
+    setPendingBulk: (stem: string | null) => void;
+    isBulkLoading: boolean;
+    setIsBulkLoading: (loading: boolean) => void;
+    bulkError: string | null;
+    setBulkError: (error: string | null) => void;
+    replaceBulk: (rows: any[], timestamp: string) => void;
     data: any[];
     setData: (data: any[]) => void;
-    originalData: any[];
-    setOriginalData: (data: any[]) => void;
+    originalData: FilterStages;
+    setOriginalData: React.Dispatch<React.SetStateAction<FilterStages>>;
     slicedData: any[];
     setSlicedData: (data: any[]) => void;
     alasqlQuery: string;
@@ -17,10 +26,10 @@ interface ModuleCsvContextType {
     setAlasqlQuerySource: (query: string) => void;
     alasqlQueryAfter: string;
     setAlasqlQueryAfter: (query: string) => void;
-    inputFileValue: string;
-    setInputFileValue: (value: string) => void;
-    currentWorkbook: string;
-    setCurrentWorkbook: (value: string) => void;
+    inputFileValue: File | '';
+    setInputFileValue: (value: File | '') => void;
+    currentWorkbook: XLSX.WorkBook | null;
+    setCurrentWorkbook: (value: XLSX.WorkBook | null) => void;
     availableWorkSheets: string[];
     setAvailableWorkSheets: (value: string[]) => void;
     currentWorksheet: string;
@@ -146,14 +155,13 @@ const alasqlRemoveDataAfterFirstEmptyRow = function (rows) {
 
 const ModuleCsvContextProvider = ({ children }: { children: React.ReactNode }) => {
 
-    const [data, setData] = useState([]);
-    const [originalData, setOriginalData] = useState({
-        base: [],   // SNAP: unfiltered
-        f1: [],     // SNAP: after filter 1
-        f2: [],     // SNAP: after filter 2
-        f3: [],     // SNAP: after filter 3
-        f4: [],     // SNAP: after filter 4
-        f5: [],     // SNAP: after filter 5
+    const [pendingBulk, setPendingBulk] = useState<string | null>(null);
+    const [isBulkLoading, setIsBulkLoading] = useState(false);
+    const [bulkError, setBulkError] = useState<string | null>(null);
+
+    const [data, setData] = useState<any[]>([]);
+    const [originalData, setOriginalData] = useState<FilterStages>({
+        base: [], f1: [], f2: [], f3: [], f4: [], f5: [],
     });
     const [slicedData, setSlicedData] = useState([]);
 
@@ -162,8 +170,8 @@ const ModuleCsvContextProvider = ({ children }: { children: React.ReactNode }) =
     const [alasqlQuerySource, setAlasqlQuerySource] = useState('');
     const [alasqlQueryAfter, setAlasqlQueryAfter] = useState('');
 
-    const [inputFileValue, setInputFileValue] = useState('');
-    const [currentWorkbook, setCurrentWorkbook] = useState('');
+    const [inputFileValue, setInputFileValue] = useState<File | ''>('');
+    const [currentWorkbook, setCurrentWorkbook] = useState<XLSX.WorkBook | null>(null);
     const [availableWorkSheets, setAvailableWorkSheets] = useState([]);
     const [currentWorksheet, setCurrentWorksheet] = useState('');
     const [availableColumns, setAvailableColumns] = useState([]);
@@ -215,6 +223,16 @@ const ModuleCsvContextProvider = ({ children }: { children: React.ReactNode }) =
         //reset selected erasmus code and institution name
         setSelectedErasmusCode(null);
         setSelectedInstitutionName(null);
+    };
+
+    // Only publish a new base after the file and its query have succeeded.
+    const replaceBulk = (rows: any[], timestamp: string) => {
+        resetAllFilters();
+        setFilters(prev => prev.map(filter => ({ ...filter, options: [] })));
+        setOriginalData({ base: rows, f1: [], f2: [], f3: [], f4: [], f5: [] });
+        setDataFiltered([]);
+        setLastUpdate(timestamp);
+        setData(rows);
     };
 
     //reset all filters with higher ordinal counter than filter with this index (without touching this filter)
@@ -845,7 +863,7 @@ const ModuleCsvContextProvider = ({ children }: { children: React.ReactNode }) =
 
 
     return (
-        <ModuleCsvContext.Provider value={{ data, setData, originalData, setOriginalData, slicedData, setSlicedData, alasqlQuery, setAlasqlQuery, alasqlQueryBefore, setAlasqlQueryBefore, alasqlQuerySource, setAlasqlQuerySource, alasqlQueryAfter, setAlasqlQueryAfter, inputFileValue, setInputFileValue, currentWorkbook, setCurrentWorkbook, availableWorkSheets, setAvailableWorkSheets, currentWorksheet, setCurrentWorksheet, availableColumns, setAvailableColumns, currentGroupByColumn, setCurrentGroupByColumn, useGroupBy, setUseGroupBy, erasmusCodes, setErasmusCodes, institutionNames, setInstitutionNames, selectedErasmusCode, setSelectedErasmusCode, selectedInstitutionName, setSelectedInstitutionName, dataFiltered, setDataFiltered, lastUpdate, setLastUpdate, filters, setFilters, handleFilterChange, handleFilterOptionsChange, resetAllFilters, resetOrdinalFilters, alasqlRemoveDataAfterFirstEmptyRow, handleDownloadXLSX, iscedFCodes }}>
+        <ModuleCsvContext.Provider value={{ pendingBulk, setPendingBulk, isBulkLoading, setIsBulkLoading, bulkError, setBulkError, replaceBulk, data, setData, originalData, setOriginalData, slicedData, setSlicedData, alasqlQuery, setAlasqlQuery, alasqlQueryBefore, setAlasqlQueryBefore, alasqlQuerySource, setAlasqlQuerySource, alasqlQueryAfter, setAlasqlQueryAfter, inputFileValue, setInputFileValue, currentWorkbook, setCurrentWorkbook, availableWorkSheets, setAvailableWorkSheets, currentWorksheet, setCurrentWorksheet, availableColumns, setAvailableColumns, currentGroupByColumn, setCurrentGroupByColumn, useGroupBy, setUseGroupBy, erasmusCodes, setErasmusCodes, institutionNames, setInstitutionNames, selectedErasmusCode, setSelectedErasmusCode, selectedInstitutionName, setSelectedInstitutionName, dataFiltered, setDataFiltered, lastUpdate, setLastUpdate, filters, setFilters, handleFilterChange, handleFilterOptionsChange, resetAllFilters, resetOrdinalFilters, alasqlRemoveDataAfterFirstEmptyRow, handleDownloadXLSX, iscedFCodes }}>
             {children}
         </ModuleCsvContext.Provider>
     );

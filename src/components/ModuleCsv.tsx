@@ -28,6 +28,14 @@ alasql.utils.global.XLSX = XLSX;
 
 const API_BASE_URL = `${import.meta.env.VITE_EWP_RP_PROTOCOL}://${import.meta.env.VITE_EWP_RP_DOMAIN}:${import.meta.env.VITE_EWP_RP_PORT}`;
 
+const requiredBulkColumns = [
+  'partner_1_ec', 'partner_2_ec', 'partner_1_hei_name', 'partner_2_hei_name',
+  'partner_1_hei_id', 'partner_2_hei_id', 'iia_status', 'coop_cond_type',
+  'coop_cond_sending_hei_id', 'coop_cond_eqf', 'coop_cond_blended_mobility',
+  'coop_cond_total_people', 'coop_cond_subject_area', 'coop_cond_subject_area_clarification',
+  'coop_cond_language', 'coop_cond_academic_year_start', 'coop_cond_academic_year_end',
+];
+
 const createBulkFile = (base64: string) => {
   if (typeof base64 !== 'string' || !base64.trim()) throw new Error('Missing bulk CSV');
 
@@ -37,7 +45,7 @@ const createBulkFile = (base64: string) => {
     bytes[i] = binaryString.charCodeAt(i);
   }
 
-  const csvText = new TextDecoder('utf-8').decode(bytes);
+  const csvText = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   const cleanedCsv = csvText.replace(/^sep=.*\r?\n/, '');
   if (!cleanedCsv.trim()) throw new Error('Empty bulk CSV');
   return new File([cleanedCsv], 'iias.csv', { type: 'text/csv' });
@@ -57,8 +65,11 @@ function ModuleCsv() {
   const { dataGridTableHeight, trimRows, rowWithColumnNames } = useThemeContext();
   // const { modalOpen } = useModalContext();
 
-  const { data, setData, originalData, setOriginalData, slicedData, setSlicedData, alasqlQuery, setAlasqlQuery, alasqlQueryBefore, setAlasqlQueryBefore, alasqlQuerySource, setAlasqlQuerySource, alasqlQueryAfter, setAlasqlQueryAfter, inputFileValue, setInputFileValue, currentWorkbook, setCurrentWorkbook, availableWorkSheets, setAvailableWorkSheets, currentWorksheet, setCurrentWorksheet, availableColumns, setAvailableColumns, currentGroupByColumn, setCurrentGroupByColumn, useGroupBy, setUseGroupBy, erasmusCodes, setErasmusCodes, institutionNames, setInstitutionNames, selectedErasmusCode, setSelectedErasmusCode, selectedInstitutionName, setSelectedInstitutionName, dataFiltered, setDataFiltered, lastUpdate, setLastUpdate, alasqlRemoveDataAfterFirstEmptyRow, handleDownloadXLSX, filters } = useModuleCsvContext();
+  const { data, setData, originalData, setOriginalData, slicedData, setSlicedData, alasqlQuery, setAlasqlQuery, alasqlQueryBefore, setAlasqlQueryBefore, alasqlQuerySource, setAlasqlQuerySource, alasqlQueryAfter, setAlasqlQueryAfter, inputFileValue, setInputFileValue, currentWorkbook, setCurrentWorkbook, availableWorkSheets, setAvailableWorkSheets, currentWorksheet, setCurrentWorksheet, availableColumns, setAvailableColumns, currentGroupByColumn, setCurrentGroupByColumn, useGroupBy, setUseGroupBy, erasmusCodes, setErasmusCodes, institutionNames, setInstitutionNames, selectedErasmusCode, setSelectedErasmusCode, selectedInstitutionName, setSelectedInstitutionName, dataFiltered, setDataFiltered, lastUpdate, alasqlRemoveDataAfterFirstEmptyRow, handleDownloadXLSX, filters } = useModuleCsvContext();
 
+  const { pendingBulk, setPendingBulk, isBulkLoading, setIsBulkLoading, setBulkError, replaceBulk } = useModuleCsvContext();
+  const initialLoad = useRef<AbortController | null>(null);
+  const activeUrl = useRef('');
   const preparedQuery = useRef('');
 
   const trimGroupedRows = useGroupBy && Object.is(trimRows, 'true');
@@ -71,42 +82,54 @@ function ModuleCsv() {
     return alasql.promise(before + ' ' + source + ' ' + after);
   };
 
-  const applyRows = (result: any[]) => {
-    setData(result);
-    if (trimGroupedRows) {
-      setOriginalData(result);
-      setSlicedData(result);
+  // Prepare all derived lists before changing the displayed dataset.
+  const prepareRows = async (result: any[]) => {
+    const [codes, institutions] = await Promise.all([
+      alasql.promise('SELECT DISTINCT [CSVTH_ERASMUS_CODE] FROM ? WHERE [CSVTH_STATUS] != "CSVTD_DRAFT" ORDER BY [CSVTH_ERASMUS_CODE]', [result]),
+      alasql.promise('SELECT DISTINCT [CSVTH_INSTITUTION_NAME] FROM ? WHERE [CSVTH_STATUS] != "CSVTD_DRAFT" ORDER BY [CSVTH_INSTITUTION_NAME]', [result]),
+    ]);
+    const firstEmptyRowIndex = trimGroupedRows ? -1 : result.findIndex(obj => Object.keys(obj).length === 0);
+    return {
+      result,
+      sliced: firstEmptyRowIndex === -1 ? result : result.slice(0, firstEmptyRowIndex),
+      codes: codes.map((item: any) => item.CSVTH_ERASMUS_CODE),
+      names: institutions.map((item: any) => item.CSVTH_INSTITUTION_NAME),
+    };
+  };
+
+  const applyRows = (rows: Awaited<ReturnType<typeof prepareRows>>, timestamp?: string) => {
+    setSlicedData(rows.sliced);
+    setErasmusCodes(rows.codes);
+    setInstitutionNames(rows.names);
+    if (timestamp) {
+      replaceBulk(rows.result, timestamp);
       return;
     }
 
-    const firstEmptyRowIndex = result.findIndex(obj => Object.keys(obj).length === 0);
-    setSlicedData(firstEmptyRowIndex === -1 ? result : result.slice(0, firstEmptyRowIndex));
-    // Keep the existing filtering stages.
-    setOriginalData(prev => {
-      const activeCount = filters.filter(f => f.active).length;
-      return {
-        ...prev,
-        base: prev?.base?.length ? prev.base : result,
-        [`f${activeCount}`]: result,
-      };
-    });
+    setData(rows.result);
+    const activeCount = filters.filter(f => f.active).length;
+    if (activeCount > 0) {
+      setOriginalData(prev => ({ ...prev, [`f${activeCount}`]: rows.result }));
+    }
   };
 
   // The initial query already completed in handleFileChange.
   useEffect(() => {
-    if (!inputFileValue || !alasqlQuery) return;
+    if (!activeUrl.current || !inputFileValue || !alasqlQuery) return;
     if (preparedQuery.current === alasqlQuery) {
       preparedQuery.current = '';
       return;
     }
 
+    const url = activeUrl.current;
     let cancelled = false;
     queryRows(alasqlQueryBefore, alasqlQuerySource, alasqlQueryAfter)
-      .then(result => {
-        if (!cancelled) applyRows(result);
+      .then(prepareRows)
+      .then(rows => {
+        if (!cancelled && activeUrl.current === url) applyRows(rows);
       })
       .catch(error => {
-        if (cancelled) return;
+        if (cancelled || activeUrl.current !== url) return;
         console.error('Error fetching data:', error);
         setData([]);
       });
@@ -124,10 +147,11 @@ function ModuleCsv() {
 
   //Change current worksheet
   useEffect(() => {
-    if (inputFileValue && alasqlQuerySource) {
+    if (inputFileValue && currentWorkbook && alasqlQuerySource) {
 
       // Get the current worksheet range
-      let newCurrentWorksheetRange = currentWorkbook.Sheets[currentWorksheet]["!ref"];
+      let newCurrentWorksheetRange = currentWorkbook.Sheets[currentWorksheet]?.["!ref"];
+      if (!newCurrentWorksheetRange) return;
 
       //Replace A1 with A + rowWithColumnNames
       newCurrentWorksheetRange = newCurrentWorksheetRange.replace(/A(.*?):/, `A${rowWithColumnNames}:`);
@@ -176,65 +200,91 @@ function ModuleCsv() {
 
   // }, [originalData, slicedData, trimRows]);
 
-  // Load the active bulk on mount.
+  const loadBulk = async (signal: AbortSignal, stem?: string) => {
+    setIsBulkLoading(true);
+    setBulkError(null);
+    try {
+      const expected = stem?.replace('_', ' ').replace(/ (\d{2})-(\d{2})-(\d{2})$/, ' $1:$2:$3');
+      if (stem !== undefined) {
+        if (!/^\d{2}-\d{2}-\d{4}_\d{2}-\d{2}-\d{2}$/.test(stem)) throw new Error('Invalid archive stem');
+        if (expected === lastUpdate) return;
+      }
+
+      const path = stem ? `/bulk/fetch/${stem}` : '/iia/bulk/json';
+      const response = await fetch(API_BASE_URL + path, { signal });
+      if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
+      const payload = await response.json();
+      signal.throwIfAborted();
+      const timestamp = stem ? payload.NEW_BULK_CSV_LAST_UPDATE : payload.BULK_CSV_LAST_UPDATE;
+      if (typeof timestamp !== 'string' || !timestamp.trim()) throw new Error('Missing bulk timestamp');
+      if (stem && timestamp !== expected) throw new Error('Unexpected archive timestamp');
+
+      const file = createBulkFile(stem ? payload.NEW_BULK_CSV : payload.BULK_CSV);
+      await handleFileChange(file, signal, timestamp);
+    } catch (error) {
+      if (!signal.aborted) {
+        setBulkError(error instanceof Error ? error.message : 'Error loading bulk data');
+        console.error('Error loading bulk data:', error);
+      }
+    } finally {
+      if (!signal.aborted) {
+        setPendingBulk(null);
+        setIsBulkLoading(false);
+      }
+    }
+  };
+
+  // Clearing a historical request must never trigger a reload of the global bulk.
   useEffect(() => {
     const controller = new AbortController();
-    const { signal } = controller;
-
-    fetch(`${API_BASE_URL}/iia/bulk/json`, { signal })
-      .then(response => {
-        if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
-        return response.json();
-      })
-      .then(async ({ BULK_CSV, BULK_CSV_LAST_UPDATE }) => {
-        if (typeof BULK_CSV_LAST_UPDATE !== 'string' || !BULK_CSV_LAST_UPDATE.trim()) {
-          throw new Error('Missing bulk timestamp');
-        }
-        await handleFileChange(createBulkFile(BULK_CSV), signal);
-        if (!signal.aborted) setLastUpdate(BULK_CSV_LAST_UPDATE);
-      })
-      .catch(error => {
-        if (!signal.aborted) console.error("Error loading bulk data:", error);
-      });
-
-    return () => controller.abort();
+    initialLoad.current = controller;
+    loadBulk(controller.signal);
+    return () => {
+      controller.abort();
+      setPendingBulk(null);
+      setIsBulkLoading(false);
+      if (activeUrl.current) URL.revokeObjectURL(activeUrl.current);
+      activeUrl.current = '';
+    };
   }, []);
 
-  //watch for data to update erasmuscodes and institutionnames
   useEffect(() => {
-    alasql.promise('SELECT DISTINCT [CSVTH_ERASMUS_CODE] FROM ? WHERE [CSVTH_STATUS] != "CSVTD_DRAFT" ORDER BY [CSVTH_ERASMUS_CODE]', [data]).then((codes) => {
-      const newErasmusCodes = codes.map((item) => item["CSVTH_ERASMUS_CODE"]);
-      setErasmusCodes(() => newErasmusCodes);
-    });
-
-    alasql.promise('SELECT DISTINCT [CSVTH_INSTITUTION_NAME] FROM ? WHERE [CSVTH_STATUS] != "CSVTD_DRAFT" ORDER BY [CSVTH_INSTITUTION_NAME]', [data]).then((institutions) => {
-      const newInstitutionNames = institutions.map((item) => item["CSVTH_INSTITUTION_NAME"]);
-      setInstitutionNames(() => newInstitutionNames);
-    });
-  }, [data])
+    if (pendingBulk === null) return;
+    initialLoad.current?.abort();
+    const controller = new AbortController();
+    loadBulk(controller.signal, pendingBulk);
+    return () => {
+      controller.abort();
+      setIsBulkLoading(false);
+    };
+  }, [pendingBulk]);
 
   //CSV TABLE - COLUMNS VISIBLE IN TABLE
   const visibleColumns = ['CSVTH_MOBILITY_TYPE', 'CSVTH_NUMBER_OF_MOBILITIES', 'CSVTH_SUBJECT_AREA', 'CSVTH_SUBJECT_AREA_DESCRIPTION', 'CSVTH_OPTIONS'];
 
   //watch for changes: selectedErasmusCode, selectedInstitutionName
   useEffect(() => {
+    const url = activeUrl.current;
+    let cancelled = false;
     if (selectedErasmusCode && selectedInstitutionName) {
       alasql.promise(
         'SELECT *, CSVTH_OPTIONS FROM ? WHERE [CSVTH_ERASMUS_CODE] = ? AND [CSVTH_STATUS] != "CSVTD_DRAFT"',
         [data, selectedErasmusCode]
       ).then((result) => {
+        if (cancelled || activeUrl.current !== url) return;
         // Reorder keys so CSVTH_OPTIONS is last
         const reordered = result.map(row => {
           const { CSVTH_OPTIONS, ...rest } = row;
           return { ...rest, CSVTH_OPTIONS }; // put it at the end
         });
-        setDataFiltered(() => reordered);
+        setDataFiltered(reordered);
       });
 
     }
-  }, [selectedErasmusCode, selectedInstitutionName]);
+    return () => { cancelled = true; };
+  }, [selectedErasmusCode, selectedInstitutionName, data]);
 
-  const handleFileChange = async (file: File, signal: AbortSignal) => {
+  const handleFileChange = async (file: File, signal: AbortSignal, timestamp: string) => {
     const fileExtension = file.name.split('.').pop()?.toLowerCase();
     if (fileExtension !== 'csv' && fileExtension !== 'xls' && fileExtension !== 'xlsx') {
       throw new Error('Invalid file type! Please upload a CSV, XLS, or XLSX file.');
@@ -248,6 +298,11 @@ function ModuleCsv() {
     if (!range) throw new Error('Missing worksheet or empty range');
     const defaultWorksheetRange = range.replace('A1', `A${rowWithColumnNames}`);
 
+    const columns = getColumns(workbook, defaultSheetName, defaultWorksheetRange);
+    if (!requiredBulkColumns.every(column => columns.includes(column))) {
+      throw new Error('Missing required bulk columns');
+    }
+
     const tmppath = URL.createObjectURL(file);
     const before = `SELECT ROWNUM() AS id, CASE WHEN [partner_1_ec] = "${heiConfig.thisHeiEC}" THEN [partner_2_ec] ELSE [partner_1_ec] END AS CSVTH_ERASMUS_CODE, CASE WHEN [partner_1_hei_name] = "${heiConfig.thisHeiNameCsv}" THEN [partner_2_hei_name] ELSE [partner_1_hei_name] END AS CSVTH_INSTITUTION_NAME, CASE WHEN [coop_cond_type] = "staff_teachers" AND [coop_cond_sending_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_OUTGOING_STA" WHEN [coop_cond_type] = "staff_teachers" AND [coop_cond_sending_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_INCOMING_STA" WHEN [coop_cond_type] = "staff_training" AND [coop_cond_sending_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_OUTGOING_STT" WHEN [coop_cond_type] = "staff_training" AND [coop_cond_sending_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_INCOMING_STT" WHEN [coop_cond_type] = "student_studies" AND [coop_cond_sending_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_OUTGOING_SMS" WHEN [coop_cond_type] = "student_studies" AND [coop_cond_sending_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_INCOMING_SMS" WHEN [coop_cond_type] = "student_traineeship" AND [coop_cond_sending_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_OUTGOING_SMT" WHEN [coop_cond_type] = "student_traineeship" AND [coop_cond_sending_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_INCOMING_SMT" END AS CSVTH_MOBILITY_TYPE, CASE WHEN [coop_cond_eqf] IS NOT NULL AND [coop_cond_eqf] != "" THEN CAST([coop_cond_eqf] AS STRING) WHEN ([coop_cond_eqf] IS NULL OR [coop_cond_eqf] = "") AND [coop_cond_type] LIKE "staff%" THEN "CSVTD_NOT_APPLICABLE" ELSE "CSVTD_NULL" END AS CSVTH_EQF, CASE WHEN [coop_cond_blended_mobility] = "YES" THEN "CSVTD_YES" WHEN [coop_cond_blended_mobility] = "NO" THEN "CSVTD_NO" ELSE "CSVTD_NOT_APPLICABLE" END AS CSVTH_BLENDED, [coop_cond_total_people] AS CSVTH_NUMBER_OF_MOBILITIES, CASE WHEN [iia_status] = "approved-by-all" THEN "CSVTD_APPROVED_BY_ALL" WHEN [iia_status] = "approved" AND [partner_1_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_WAITING_FOR_THEIR_SIGNATURE" WHEN [iia_status] = "approved" AND [partner_1_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_WAITING_FOR_OUR_SIGNATURE" WHEN [iia_status] = "submitted" AND [partner_1_hei_id] = "${heiConfig.thisHeiDomain}" THEN "CSVTD_BEING_VERIFIED_BY_THEM" WHEN [iia_status] = "submitted" AND [partner_1_hei_id] != "${heiConfig.thisHeiDomain}" THEN "CSVTD_BEING_VERIFIED_BY_US" WHEN [iia_status] = "draft" THEN "CSVTD_DRAFT" END AS CSVTH_STATUS, CASE WHEN [coop_cond_subject_area] IS NULL OR [coop_cond_subject_area] = "" THEN "CSVTD_NULL" WHEN [coop_cond_subject_area] LIKE "%,%" OR [coop_cond_subject_area] LIKE "0%" THEN [coop_cond_subject_area] WHEN CAST([coop_cond_subject_area] AS INT) IN (1000, 1010, 1011, 1012, 1013, 1014, 1015, 1019, 1020, 1021, 1022, 1029, 1030, 1031, 1032, 1039, 1040, 1041, 1049, 1088) THEN [coop_cond_subject_area] ELSE "0" + [coop_cond_subject_area] END AS CSVTH_SUBJECT_AREA, CASE WHEN [coop_cond_subject_area_clarification] IS NULL OR [coop_cond_subject_area_clarification] = "" THEN "CSVTD_NULL" ELSE [coop_cond_subject_area_clarification] END AS CSVTH_SUBJECT_AREA_DESCRIPTION, CASE WHEN [coop_cond_language] IS NULL OR [coop_cond_language] = "" THEN "CSVTD_NULL" ELSE [coop_cond_language] END AS CSVTH_LANGUAGE_REQUIREMENTS, [coop_cond_academic_year_start] AS CSVTH_FROM, [coop_cond_academic_year_end] AS CSVTH_TO, CASE WHEN [partner_1_hei_id] = "${heiConfig.thisHeiDomain}" THEN [partner_2_hei_id] ELSE [partner_1_hei_id] END AS CSVTH_PARTNER_WWW
 `;
@@ -257,25 +312,35 @@ function ModuleCsv() {
     try {
       const result = await queryRows(before, source, after);
       signal.throwIfAborted();
-      updateAvailableColumns(workbook, defaultSheetName, defaultWorksheetRange);
-      setCurrentWorkbook(() => workbook);
+      if (!Array.isArray(result) || !result.some(row => row.CSVTH_ERASMUS_CODE && row.CSVTH_INSTITUTION_NAME)) {
+        throw new Error('No usable bulk rows');
+      }
+      const rows = await prepareRows(result);
+      signal.throwIfAborted();
+
+      const previousUrl = activeUrl.current;
+      activeUrl.current = tmppath;
+      setAvailableColumns(columns);
+      setCurrentGroupByColumn(columns[0]);
+      setCurrentWorkbook(workbook);
       setAvailableWorkSheets(workbook.SheetNames);
       setCurrentWorksheet(defaultSheetName);
-      setInputFileValue(() => file);
+      setInputFileValue(file);
 
       preparedQuery.current = before + ' ' + source + ' ' + after;
       setAlasqlQueryBefore(before);
       setAlasqlQuerySource(source);
       setAlasqlQueryAfter(after);
       setAlasqlQuery(preparedQuery.current);
-      applyRows(result);
+      applyRows(rows, timestamp);
+      if (previousUrl) URL.revokeObjectURL(previousUrl);
     } catch (error) {
       URL.revokeObjectURL(tmppath);
       throw error;
     }
   };
 
-  const updateAvailableColumns = (workbook, sheetName, range) => {
+  const getColumns = (workbook: XLSX.WorkBook, sheetName: string, range: string) => {
     const worksheet = workbook.Sheets[sheetName];
     const sheetRange = XLSX.utils.decode_range(range);
     // const sheetRange = XLSX.utils.decode_range(worksheet["!ref"]);
@@ -285,9 +350,14 @@ function ModuleCsv() {
     for (let colIndex = sheetRange.s.c; colIndex <= sheetRange.e.c; colIndex++) {
       const cellAddress = XLSX.utils.encode_cell({ r: rowWithColumnNames - 1, c: colIndex }); // Get the cell address in the first row
       const cellValue = worksheet[cellAddress]?.v; // Retrieve the cell's value
-      if (cellValue) columnHeaders.push(cellValue);
+      if (cellValue) columnHeaders.push(String(cellValue));
     }
 
+    return columnHeaders;
+  };
+
+  const updateAvailableColumns = (workbook: XLSX.WorkBook, sheetName: string, range: string) => {
+    const columnHeaders = getColumns(workbook, sheetName, range);
     setAvailableColumns(columnHeaders); // Set the available columns
     setCurrentGroupByColumn(columnHeaders[0]); // Default group by column - first column
   };
@@ -300,15 +370,18 @@ function ModuleCsv() {
           {/* AUTOCOMPLETE - ERASMUS CODE */}
           <Autocomplete
             disablePortal
+            disabled={isBulkLoading}
             value={selectedErasmusCode}
             options={erasmusCodes}
             sx={{ width: 300 }}
             renderInput={(params) => <TextField {...params} label={t('ERASMUS_CODE')} />}
             onChange={(e, value) => {
+              const url = activeUrl.current;
               setSelectedErasmusCode(value ? value : null)
               if (value) {
                 //find matching institution name
                 alasql.promise(`SELECT DISTINCT [CSVTH_INSTITUTION_NAME] FROM ? WHERE [CSVTH_ERASMUS_CODE] = ?`, [data, value]).then((result) => {
+                  if (activeUrl.current !== url) return;
                   if (result.length > 0) {
                     setSelectedInstitutionName(() => result[0]['CSVTH_INSTITUTION_NAME']);
                   }
@@ -326,15 +399,18 @@ function ModuleCsv() {
           {/* AUTOCOMPLETE - INSTITUTION NAME */}
           <Autocomplete
             disablePortal
+            disabled={isBulkLoading}
             value={selectedInstitutionName}
             options={institutionNames}
             sx={{ minWidth: 500 }}
             renderInput={(params) => <TextField {...params} label={t('INSTITUTION_NAME')} />}
             onChange={(e, value) => {
+              const url = activeUrl.current;
               setSelectedInstitutionName(value ? value : null);
               if (value) {
                 // find matching Erasmus code
                 alasql.promise(`SELECT DISTINCT [CSVTH_ERASMUS_CODE] FROM ? WHERE [CSVTH_INSTITUTION_NAME] = ?`, [data, value]).then((result) => {
+                  if (activeUrl.current !== url) return;
                   if (result.length > 0) {
                     setSelectedErasmusCode(() => result[0]['CSVTH_ERASMUS_CODE']);
                   } else {
