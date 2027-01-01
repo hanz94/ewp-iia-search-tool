@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite'
-import { viteSingleFile } from "vite-plugin-singlefile"
+// import { viteSingleFile } from "vite-plugin-singlefile"
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
@@ -14,7 +14,7 @@ export default defineConfig({
       clientsClaim: true,
       skipWaiting: true,
       cleanupOutdatedCaches: true,
-      navigateFallback: '/iia/index.html',
+      navigateFallback: 'index.html',
       globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
       runtimeCaching: []
     },
@@ -23,8 +23,8 @@ export default defineConfig({
       short_name: 'KUL IIAs Search',
       description: 'KUL IIAs Search',
       theme_color: '#000000',
-      start_url: '/iia/',
-      scope: '/iia/',
+      start_url: './',
+      scope: './',
       display: 'standalone',
       icons: [
         { src: 'icons/manifest-icon-192.maskable.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
@@ -35,5 +35,5 @@ export default defineConfig({
     },
   }),
   ],
-  base: "/iia/",
+  base: './',
 });
