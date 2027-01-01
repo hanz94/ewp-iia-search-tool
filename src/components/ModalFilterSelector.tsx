@@ -167,7 +167,9 @@ function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
         handleFilterOptionsChange(
             1,
             [...new Set(
-                getSourceDataForFilter(1).map(d => String(d.CSVTH_NUMBER_OF_MOBILITIES))
+                getSourceDataForFilter(1)
+                    .map(d => String(d.CSVTH_NUMBER_OF_MOBILITIES ?? '').trim())
+                    .filter(value => /^\d+$/.test(value))
             )]
                 .sort((a, b) => Number(a) - Number(b))
         );
