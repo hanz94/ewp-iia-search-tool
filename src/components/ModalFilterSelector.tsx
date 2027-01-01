@@ -61,18 +61,19 @@ function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
     const fallback = !loadedBulk && lastUpdate ? { stem: '', timestamp: lastUpdate } : null;
     const bulkLoading = isBulkLoading || pendingBulk !== null;
     const bulkDisabled = !isCsv || bulkLoading || !bulks?.length;
+    const localModeHint = !isCsv ? t('MFS_LOCAL_MODE_ONLY') : undefined;
     const bulkMessage = () => {
-        if (!isCsv) return 'Dostępne tylko w trybie CSV';
-        if (bulkLoading) return 'Wczytywanie danych…';
-        if (bulks === undefined) return 'Pobieranie listy…';
-        if (bulks === null) return 'Nie udało się pobrać listy. Otwórz filtry ponownie.';
-        if (!bulks.length) return 'Brak dostępnych wersji';
-        if (bulkError) return 'Nie udało się wczytać danych. Spróbuj ponownie.';
+        if (!isCsv) return localModeHint;
+        if (bulkLoading) return t('MFS_BULK_LOADING_DATA');
+        if (bulks === undefined) return t('MFS_BULK_LOADING_LIST');
+        if (bulks === null) return t('MFS_BULK_LIST_ERROR');
+        if (!bulks.length) return t('MFS_BULK_NO_VERSIONS');
+        if (bulkError) return t('MFS_BULK_LOAD_ERROR');
     };
 
     // SX for Filters and Autocomplete
     const filterBoxSx = { my: 1.9, display: 'flex', alignItems: 'center', gap: 1.9 };
-    const autocompleteSx = { width: 409, '& .MuiFormControl-root': { marginBottom: 0 } };
+    const autocompleteSx = { width: 409, minWidth: 0, '& .MuiFormControl-root': { marginBottom: 0 } };
 
     // count active filters
     const activeFiltersCount = filters.filter(f => f.active).length;
@@ -120,6 +121,8 @@ function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
 
     //watch for data (filtered) to change options for every filter
     useEffect(() => {
+        if (!isCsv) return;
+
         //utility: pick data source for a given filter index (originalData: base, f1, f2, f3, f4, f5)
         const getSourceDataForFilter = (filterIndex) => {
             const currentFilter = filters[filterIndex];
@@ -244,10 +247,12 @@ function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
             })()
         );
         // console.log(originalData);
-    }, [data]);
+    }, [data, isCsv]);
 
     //update alasqlQueryAfter based on selected filters
     useEffect(() => {
+        if (!isCsv) return;
+
         //sort filters by ordinalCounter, so they’re applied in the order the user activated them
         const activeFilters = filters
             .filter(f => f.active && f.value)
@@ -364,7 +369,7 @@ function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
         setAlasqlQueryAfter(newAlasqlQueryAfter);
 
         // console.log('ALASQL QUERY AFTER:', newAlasqlQueryAfter);
-    }, [filters]);
+    }, [filters, isCsv]);
 
     // Filtering - partners counter helper function (sg, paucal, plural)
     const getPartnerUniversityLabel = (count) => {
@@ -377,7 +382,7 @@ function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
     };
 
     return (
-        <>
+        <Box sx={isCsv ? undefined : { maxHeight: 'calc(100dvh - 140px)', overflowY: 'auto' }}>
             {/* FILTER 1 - CSVTH_MOBILITY_TYPE */}
             <Box sx={filterBoxSx}>
                 {filters[0].active
@@ -387,6 +392,7 @@ function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
 
                 <Autocomplete
                     disablePortal
+                    disabled={!isCsv}
                     value={
                         filters[0].options.find(opt => opt.key === filters[0].value) || null
                     }
@@ -395,9 +401,10 @@ function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
                     isOptionEqualToValue={(opt, val) => opt.key === val.key}
                     sx={autocompleteSx}
                     renderInput={(params) => (
-                        <TextField {...params} label={t("CSVTH_MOBILITY_TYPE")} />
+                        <TextField {...params} helperText={localModeHint} label={t("CSVTH_MOBILITY_TYPE")} />
                     )}
                     onChange={(e, value) => {
+                        if (!isCsv) return;
                         const newValue = value ? value.key : '';
                         let newActiveFiltersCount = value
                             ? filters[0].ordinalCounter || activeFiltersCount
@@ -421,11 +428,13 @@ function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
                 {filters[1].active ? ordinalCounterIconMap[filters[1].ordinalCounter] : <FilterAltOffIcon />}
                 <Autocomplete
                     disablePortal
+                    disabled={!isCsv}
                     value={filters[1].value}
                     options={filters[1].options}
                     sx={autocompleteSx}
-                    renderInput={(params) => <TextField {...params} label={t("CSVTH_NUMBER_OF_MOBILITIES")} />}
+                    renderInput={(params) => <TextField {...params} helperText={localModeHint} label={t("CSVTH_NUMBER_OF_MOBILITIES")} />}
                     onChange={(e, value) => {
+                        if (!isCsv) return;
                         let newActiveFiltersCount = activeFiltersCount;
                         if (!value) {
                             resetOrdinalFilters(1);
@@ -449,15 +458,17 @@ function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
                     : <FilterAltOffIcon />}
                 <Autocomplete
                     disablePortal
+                    disabled={!isCsv}
                     value={filters[2].value}
                     options={filters[2].options}
                     getOptionLabel={(option) => option.label || ''}  // use translated label
                     isOptionEqualToValue={(opt, val) => opt.key === val?.key}
                     sx={autocompleteSx}
                     renderInput={(params) => (
-                        <TextField {...params} label={t("CSVTH_STATUS")} />
+                        <TextField {...params} helperText={localModeHint} label={t("CSVTH_STATUS")} />
                     )}
                     onChange={(e, value) => {
+                        if (!isCsv) return;
                         let newActiveFiltersCount = activeFiltersCount;
                         if (!value) {
                             resetOrdinalFilters(2);
@@ -478,11 +489,13 @@ function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
                 {filters[3].active ? ordinalCounterIconMap[filters[3].ordinalCounter] : <FilterAltOffIcon />}
                 <Autocomplete
                     disablePortal
+                    disabled={!isCsv}
                     value={filters[3].value}
                     options={filters[3].options}
                     sx={autocompleteSx}
-                    renderInput={(params) => <TextField {...params} label={t("CSVTH_PARTNER_WWW")} />}
+                    renderInput={(params) => <TextField {...params} helperText={localModeHint} label={t("CSVTH_PARTNER_WWW")} />}
                     onChange={(e, value) => {
+                        if (!isCsv) return;
                         let newActiveFiltersCount = activeFiltersCount;
                         if (!value) {
                             resetOrdinalFilters(3);
@@ -504,11 +517,13 @@ function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
                 {filters[4].active ? ordinalCounterIconMap[filters[4].ordinalCounter] : <FilterAltOffIcon />}
                 <Autocomplete
                     disablePortal
+                    disabled={!isCsv}
                     value={filters[4].value}
                     options={filters[4].options}
                     sx={autocompleteSx}
-                    renderInput={(params) => <TextField {...params} label={t("CSVTH_SUBJECT_AREA")} />}
+                    renderInput={(params) => <TextField {...params} helperText={localModeHint} label={t("CSVTH_SUBJECT_AREA")} />}
                     onChange={(e, value) => {
+                        if (!isCsv) return;
                         let newActiveFiltersCount = activeFiltersCount;
                         if (!value) {
                             resetOrdinalFilters(4);
@@ -532,12 +547,12 @@ function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
                     disabled={bulkDisabled}
                     value={loadedBulk ?? fallback}
                     options={fallback ? [...(bulks ?? []), fallback] : bulks ?? []}
-                    getOptionLabel={option => option.timestamp + (option.stem === bulks?.[0]?.stem ? ' (Najnowszy)' : '')}
+                    getOptionLabel={option => option.timestamp + (option.stem === bulks?.[0]?.stem ? ` (${t('MFS_BULK_LATEST')})` : '')}
                     getOptionDisabled={option => !option.stem}
                     isOptionEqualToValue={(option, value) => option.timestamp === value.timestamp}
                     sx={autocompleteSx}
                     renderInput={params => (
-                        <TextField {...params} label="Stan na" helperText={bulkMessage()}
+                        <TextField {...params} label={t("MFS_BULK_AS_OF")} helperText={bulkMessage()}
                             error={isCsv && !bulkLoading && (bulks === null || Boolean(bulkError))} />
                     )}
                     onChange={(_, option) => {
@@ -586,14 +601,14 @@ function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
             <Box sx={{ display: 'flex', justifyContent: 'center' }}>
                 <Button
                     variant="contained"
-                    disabled={activeFiltersCount === 0}
+                    disabled={!isCsv || activeFiltersCount === 0}
                     sx={{ mt: 1.5, mb: 0.3 }}
-                    onClick={resetAllFilters}
+                    onClick={isCsv ? resetAllFilters : undefined}
                 >
                     {t('MFS_RESET_FILTERS')}
                 </Button>
             </Box>
-        </>
+        </Box>
     );
 }
 
