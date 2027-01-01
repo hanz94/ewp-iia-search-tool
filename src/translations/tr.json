@@ -101,6 +101,7 @@
     "SQL_FILTER": "FILTRE",
     "SQL_FILTER_BY": "Filtrele",
     "CSV_ACTIVE_FILTERS": "Aktif filtreler",
+    "CSV_HISTORICAL_BULK_INFO": "Geçmiş sürüm: {{time}} itibarıyla",
     "MFS_FILTERING": "Filtreleme",
     "MFS_FILTERING_ON": "AÇIK",
     "MFS_FILTERING_OFF": "KAPALI",

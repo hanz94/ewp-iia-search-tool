@@ -101,6 +101,7 @@
     "SQL_FILTER": "FILTRUJ",
     "SQL_FILTER_BY": "Filtruj według",
     "CSV_ACTIVE_FILTERS": "Aktywne filtry",
+    "CSV_HISTORICAL_BULK_INFO": "Historyczna wersja: stan na {{time}}",
     "MFS_FILTERING": "Filtrowanie",
     "MFS_FILTERING_ON": "Wł.",
     "MFS_FILTERING_OFF": "Wył.",

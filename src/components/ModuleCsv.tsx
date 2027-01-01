@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import '../App.css';
 import { Box, TextField, Typography } from '@mui/material';
 import * as alasql from 'alasql';
@@ -65,6 +65,9 @@ function ModuleCsv() {
   const { data, setData, originalData, setOriginalData, slicedData, setSlicedData, alasqlQuery, setAlasqlQuery, alasqlQueryBefore, setAlasqlQueryBefore, alasqlQuerySource, setAlasqlQuerySource, alasqlQueryAfter, setAlasqlQueryAfter, inputFileValue, setInputFileValue, currentWorkbook, setCurrentWorkbook, availableWorkSheets, setAvailableWorkSheets, currentWorksheet, setCurrentWorksheet, availableColumns, setAvailableColumns, currentGroupByColumn, setCurrentGroupByColumn, useGroupBy, setUseGroupBy, erasmusCodes, setErasmusCodes, institutionNames, setInstitutionNames, selectedErasmusCode, setSelectedErasmusCode, selectedInstitutionName, setSelectedInstitutionName, dataFiltered, setDataFiltered, lastUpdate, alasqlRemoveDataAfterFirstEmptyRow, handleDownloadXLSX, filters } = useModuleCsvContext();
 
   const { pendingBulk, setPendingBulk, isBulkLoading, setIsBulkLoading, setBulkError, replaceBulk } = useModuleCsvContext();
+  const [latestBulkKey, setLatestBulkKey] = useState('');
+  // Compare DD-MM-YYYY HH:mm:ss timestamps in chronological order.
+  const bulkKey = (time: string) => time.replace(/^(\d{2})-(\d{2})-(\d{4}) /, '$3-$2-$1 ');
   const initialLoad = useRef<AbortController | null>(null);
   const activeUrl = useRef('');
   const preparedQuery = useRef('');
@@ -218,6 +221,10 @@ function ModuleCsv() {
 
       const file = createBulkFile(stem ? payload.NEW_BULK_CSV : payload.BULK_CSV);
       await handleFileChange(file, signal, timestamp);
+      if (!signal.aborted) {
+        const key = bulkKey(timestamp);
+        setLatestBulkKey(previous => key > previous ? key : previous);
+      }
     } catch (error) {
       if (!signal.aborted) {
         setBulkError(error instanceof Error ? error.message : 'Error loading bulk data');
@@ -444,6 +451,12 @@ function ModuleCsv() {
                 </Typography>
               </Box>
             </>
+          )}
+          {/* SHOW HISTORICAL BULK INFO (if selected) */}
+          {lastUpdate && bulkKey(lastUpdate) < latestBulkKey && (
+            <Typography component="div" sx={{ fontSize: 12, textAlign: 'center', mt: 0.5, fontWeight: 'bold' }}>
+              🕒 {t('CSV_HISTORICAL_BULK_INFO', { time: lastUpdate })}
+            </Typography>
           )}
           {/* SHOW NUMBER OF PARTNER UNIVERSITIES (reduced if filters active) */}
           <Typography component="div" sx={{ fontSize: 12, textAlign: 'center', mt: 0.5 }}>
