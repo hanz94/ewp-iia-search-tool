@@ -7,6 +7,7 @@ import Filter3Icon from '@mui/icons-material/Filter3';
 import Filter4Icon from '@mui/icons-material/Filter4';
 import Filter5Icon from '@mui/icons-material/Filter5';
 import { useTranslation } from 'react-i18next';
+import { useModalContext } from "../contexts/ModalContext";
 import { useThemeContext } from "../contexts/ThemeContext";
 import { useModuleCsvContext } from "../contexts/ModuleCsvContext";
 import { useEffect, useState } from "react";
@@ -42,6 +43,7 @@ function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
 
     const { t } = useTranslation();
     const { mode } = useThemeContext();
+    const { modalClose } = useModalContext();
     // filters {active: BOOLEAN, value: STRING, ordinalCounter: int}
     // handleFilterChange {index: NUMBER, newValue: STRING, newOrdinalCounter: int}
     const { data, erasmusCodes, filters, handleFilterChange, handleFilterOptionsChange, resetAllFilters, resetOrdinalFilters, iscedFCodes, setAlasqlQueryAfter, originalData } = useModuleCsvContext();
@@ -598,14 +600,23 @@ function ModalFilterSelector({ bulkList, isCsv }: ModalFilterSelectorProps) {
             </Box>
 
 
-            <Box sx={{ display: 'flex', justifyContent: 'center' }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-evenly', alignItems: 'center', flexWrap: 'wrap', gap: 1.5, mt: 1.5, mb: 0.3 }}>
                 <Button
-                    variant="contained"
+                    variant="outlined"
+                    color="primary"
                     disabled={!isCsv || activeFiltersCount === 0}
-                    sx={{ mt: 1.5, mb: 0.3 }}
+                    sx={{ color: mode === 'dark' ? '#90caf9' : 'primary.dark', borderColor: 'currentColor' }}
                     onClick={isCsv ? resetAllFilters : undefined}
                 >
                     {t('MFS_RESET_FILTERS')}
+                </Button>
+                <Button
+                    variant="contained"
+                    color="success"
+                    sx={{ minWidth: 100 }}
+                    onClick={modalClose}
+                >
+                    {t('MFS_CLOSE')}
                 </Button>
             </Box>
         </Box>
