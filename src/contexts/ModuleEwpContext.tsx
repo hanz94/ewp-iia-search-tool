@@ -1,14 +1,21 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
+
+import { REVERSE_PROXY_URL } from '../components/ReverseProxyConfig';
+
+type PartnerPhase = 'idle' | 'checking' | 'streaming' | 'ready' | 'error';
+type PartnerAttempt = { controller: AbortController; stream?: EventSource };
+type Partner = { partnerName: string; partnerErasmusCode: string; heiID: string };
 
 interface ModuleEwpContextType {
   getAgreementLabel: (count: number) => string;
   formatTimeHeader: (raw: string) => string;
   formatTimeBody: (raw: string) => string;
-    fetchError: boolean;
-    setFetchError: (error: boolean) => void;
+    partnerPhase: PartnerPhase;
+    progress: number;
     fetchErrorMessage: string;
-    setFetchErrorMessage: (message: string) => void;
+    ensurePartnersLoaded: () => void;
+    retryPartners: () => void;
     data: any[];
     setData: (data: any[]) => void;
     erasmusCodes: any[];
@@ -29,8 +36,6 @@ interface ModuleEwpContextType {
     setDataFiltered: (data: any[]) => void;
     dataFilteredDetails: any[];
     setDataFilteredDetails: (data: any[]) => void;
-    connected: boolean;
-    setConnected: (connected: boolean) => void;
 }
 
 const ModuleEwpContext = createContext<ModuleEwpContextType | undefined>(undefined);
@@ -92,14 +97,16 @@ function formatTimeBody(raw: string): string {
 
 const ModuleEwpContextProvider = ({ children }: { children: React.ReactNode }) => {
 
-      const [fetchError, setFetchError] = useState(false);
+      const [partnerPhase, setPartnerPhase] = useState<PartnerPhase>('idle');
+      const [progress, setProgress] = useState(0);
+      const loadState = useRef<PartnerAttempt | 'idle' | 'ready' | 'error'>('idle');
       const [fetchErrorMessage, setFetchErrorMessage] = useState('');
   
-      const [data, setData] = useState([]);
+      const [data, setData] = useState<Partner[]>([]);
   
-      const [erasmusCodes, setErasmusCodes] = useState([]);
-      const [institutionNames, setInstitutionNames] = useState([]);
-      const [partnersTimestamp, setPartnersTimestamp] = useState(null);
+      const [erasmusCodes, setErasmusCodes] = useState<string[]>([]);
+      const [institutionNames, setInstitutionNames] = useState<string[]>([]);
+      const [partnersTimestamp, setPartnersTimestamp] = useState<number | null>(null);
     
       const [selectedErasmusCode, setSelectedErasmusCode] = useState(null);
       const [selectedInstitutionName, setSelectedInstitutionName] = useState(null);
@@ -108,10 +115,89 @@ const ModuleEwpContextProvider = ({ children }: { children: React.ReactNode }) =
       const [dataFiltered, setDataFiltered] = useState([]);
       const [dataFilteredDetails, setDataFilteredDetails] = useState([]);
     
-      const [connected, setConnected] = useState(false);
+
+      // The provider outlives the EWP view, including switches to CSV.
+      useEffect(() => () => {
+        const attempt = loadState.current;
+        if (typeof attempt === 'string') return;
+        loadState.current = 'idle';
+        attempt.controller.abort();
+        attempt.stream?.close();
+      }, []);
+
+      const loadPartners = useCallback(async (from: 'idle' | 'error') => {
+        if (loadState.current !== from) return;
+        const attempt: PartnerAttempt = { controller: new AbortController() };
+        loadState.current = attempt;
+        setPartnerPhase('checking');
+        setProgress(0);
+        setFetchErrorMessage('');
+
+        const finish = (error?: string) => {
+          if (loadState.current !== attempt) return;
+          loadState.current = error ? 'error' : 'ready';
+          attempt.stream?.close();
+          setFetchErrorMessage(error ?? '');
+          setPartnerPhase(loadState.current);
+        };
+
+        try {
+          const response = await fetch(REVERSE_PROXY_URL + '/status', { signal: attempt.controller.signal });
+          if (!response.ok) return finish('initial fetch error');
+          const status = await response.json();
+          if (loadState.current !== attempt) return;
+          if (!status?.connection) return finish('status error');
+          if (!status.token) return finish('invalid token');
+
+          const stream = new EventSource(REVERSE_PROXY_URL + '/stream/partners');
+          attempt.stream = stream;
+          setPartnerPhase('streaming');
+          stream.onerror = () => finish('SSE connection error');
+          stream.onmessage = event => {
+            if (loadState.current !== attempt) return;
+            try {
+              const message = JSON.parse(event.data);
+              if (message.error) return finish('partner stream error');
+              if (message.done === true) {
+                const partners: Partner[] = message.data;
+                if (!Array.isArray(partners) || partners.some(p =>
+                  typeof p?.partnerName !== 'string' || typeof p.partnerErasmusCode !== 'string'
+                )) return finish('invalid partner data');
+
+                setData(partners);
+                setErasmusCodes(partners.map(p => p.partnerErasmusCode).filter(Boolean).sort());
+                setInstitutionNames(partners.map(p => p.partnerName).filter(Boolean).sort());
+                setPartnersTimestamp(Date.now());
+                finish();
+                return;
+              }
+
+              const value = message.progress;
+              if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) {
+                return finish('invalid progress');
+              }
+              const percent = Number(value);
+              if (!Number.isFinite(percent) || percent < 0 || percent > 100) return finish('invalid progress');
+              setProgress(percent);
+            } catch {
+              finish('invalid partner stream message');
+            }
+          };
+        } catch {
+          finish('initial fetch error');
+        }
+      }, []);
+
+      const ensurePartnersLoaded = useCallback(() => {
+        void loadPartners('idle');
+      }, [loadPartners]);
+
+      const retryPartners = useCallback(() => {
+        void loadPartners('error');
+      }, [loadPartners]);
 
   return (
-    <ModuleEwpContext.Provider value={{ getAgreementLabel, formatTimeHeader, formatTimeBody, fetchError, setFetchError, fetchErrorMessage, setFetchErrorMessage, data, setData, erasmusCodes, setErasmusCodes, institutionNames, setInstitutionNames, partnersTimestamp, setPartnersTimestamp, selectedErasmusCode, setSelectedErasmusCode, selectedInstitutionName, setSelectedInstitutionName, selectedHeiID, setSelectedHeiID, selectedHeiTimestamp, setSelectedHeiTimestamp, dataFiltered, setDataFiltered, dataFilteredDetails, setDataFilteredDetails, connected, setConnected }}>
+    <ModuleEwpContext.Provider value={{ getAgreementLabel, formatTimeHeader, formatTimeBody, partnerPhase, progress, fetchErrorMessage, ensurePartnersLoaded, retryPartners, data, setData, erasmusCodes, setErasmusCodes, institutionNames, setInstitutionNames, partnersTimestamp, setPartnersTimestamp, selectedErasmusCode, setSelectedErasmusCode, selectedInstitutionName, setSelectedInstitutionName, selectedHeiID, setSelectedHeiID, selectedHeiTimestamp, setSelectedHeiTimestamp, dataFiltered, setDataFiltered, dataFilteredDetails, setDataFilteredDetails }}>
       {children}
     </ModuleEwpContext.Provider>
   );

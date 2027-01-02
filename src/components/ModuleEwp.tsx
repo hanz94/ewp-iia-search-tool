@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import '../App.css';
 import { Button, TextField, Typography, Box, FormControl, FormControlLabel, RadioGroup, Radio } from '@mui/material';
 
@@ -18,7 +18,7 @@ function ModuleEwp() {
 
   const srvUrl = REVERSE_PROXY_URL;
 
-  const { getAgreementLabel, formatTimeHeader, formatTimeBody, fetchError, setFetchError, fetchErrorMessage, setFetchErrorMessage, data, setData, erasmusCodes, setErasmusCodes, institutionNames, setInstitutionNames, partnersTimestamp, setPartnersTimestamp, selectedErasmusCode, setSelectedErasmusCode, selectedInstitutionName, setSelectedInstitutionName, selectedHeiID, setSelectedHeiID, selectedHeiTimestamp, setSelectedHeiTimestamp, dataFiltered, setDataFiltered, dataFilteredDetails, setDataFilteredDetails, connected, setConnected } = useModuleEwpContext();
+  const { getAgreementLabel, formatTimeHeader, formatTimeBody, partnerPhase, progress, fetchErrorMessage, ensurePartnersLoaded, retryPartners, data, erasmusCodes, institutionNames, partnersTimestamp, selectedErasmusCode, setSelectedErasmusCode, selectedInstitutionName, setSelectedInstitutionName, selectedHeiID, setSelectedHeiID, selectedHeiTimestamp, setSelectedHeiTimestamp, dataFiltered, setDataFiltered, dataFilteredDetails, setDataFilteredDetails } = useModuleEwpContext();
 
   const { t } = useTranslation();
 
@@ -27,7 +27,6 @@ function ModuleEwp() {
   const [selectedCoopCondValue, setSelectedCoopCondValue] = useState('');
   const [selectedCoopCondObject, setSelectedCoopCondObject] = useState(null);
 
-  const [progress, setProgress] = useState(0);
   const hasMounted = useRef(false);
 
 
@@ -66,78 +65,9 @@ function ModuleEwp() {
     return map[prefix];
   }
 
-  const handleInitialFetch = useCallback(() => {
-    fetch(srvUrl + '/status')
-      .then((res) => {
-        if (!res.ok) throw new Error('Failed to fetch status');
-        return res.json();
-      })
-      .then((data) => {
-        if (data?.connection && data?.token) {
-          setConnected(true);
-
-          //start of all partners fetch
-          const eventSource = new EventSource(srvUrl + '/stream/partners');
-
-          eventSource.onmessage = (event) => {
-            const message = JSON.parse(event.data);
-
-            if (message.error) {
-              console.error('Error from server:', message.error);
-              eventSource.close();
-              return;
-            }
-
-            if (message.progress && !message.done) {
-              // Update a progress bar
-              setProgress(parseInt(message.progress));
-            }
-
-            if (message.done) {
-              const data = message.data;
-
-              setData(() => data);
-
-              // Parse erasmus codes and institution names
-              setErasmusCodes(() => data.map((item) => item.partnerErasmusCode).filter(Boolean).sort());
-              setInstitutionNames(() => data.map((item) => item.partnerName).filter(Boolean).sort());
-
-              eventSource.close();
-              setPartnersTimestamp(Date.now());
-            }
-          };
-
-          eventSource.onerror = (err) => {
-            console.error('SSE connection error:', err);
-            eventSource.close();
-          };
-          //end of all partners fetch
-        }
-        else if (data?.connection && !data?.token) {
-          setConnected(false);
-          setFetchError(true);
-          setFetchErrorMessage('invalid token');
-        }
-        else {
-          setConnected(false);
-          setFetchError(true);
-          setFetchErrorMessage('status error');
-        }
-      })
-      .catch((err) => {
-        console.error('Status check failed:', err);
-        setConnected(false);
-        setFetchError(true);
-        setFetchErrorMessage('initial fetch error');
-      });
-
-  }, []);
-
-  //fetch info on first load
   useEffect(() => {
-    if (erasmusCodes.length > 0 || institutionNames.length > 0 || data.length > 0) return;
-    handleInitialFetch();
-  }, []);
+    ensurePartnersLoaded();
+  }, [ensurePartnersLoaded]);
 
   //watch for changes: selectedErasmusCode, selectedInstitutionName
   useEffect(() => {
@@ -180,7 +110,7 @@ function ModuleEwp() {
   return (
     <Box>
 
-      {connected && erasmusCodes.length > 0 && institutionNames.length > 0 && data.length > 0 ? (
+      {partnerPhase === 'ready' ? (
         <>
 
           <Autocomplete
@@ -248,31 +178,28 @@ function ModuleEwp() {
           )}
         </>
       )
-        : (!connected && erasmusCodes.length === 0 && institutionNames.length === 0 && data.length === 0 && !fetchError) ?
+        : (partnerPhase === 'idle' || partnerPhase === 'checking') ?
           (
             <>
               <CircularProgress />
               <Typography sx={{ fontSize: 12, textAlign: 'center', mt: 1 }}>{t('EWP_CONNECTING_TO_EWP_DASHBOARD')}</Typography>
             </>
           )
-          : (!connected && erasmusCodes.length === 0 && institutionNames.length === 0 && data.length === 0 && fetchError) ?
+          : partnerPhase === 'error' ?
             (
               <>
                 <Typography sx={{ fontSize: 12, textAlign: 'center', mt: 1 }}>{t('EWP_ERROR_CONNECTING_TO_SERVER')} ({fetchErrorMessage})</Typography>
                 <Button
                   variant="contained"
                   size="small"
-                  onClick={() => {
-                    setFetchError(false);
-                    handleInitialFetch();
-                  }}
+                  onClick={retryPartners}
                   sx={{ display: 'block', mx: 'auto', mt: 1 }}
                 >
                   {t('EWP_REFRESH')}
                 </Button>
               </>
             )
-            : (connected && erasmusCodes.length === 0 && institutionNames.length === 0 && data.length === 0) &&
+            : partnerPhase === 'streaming' &&
             (
               <>
                 <CircularProgress />
